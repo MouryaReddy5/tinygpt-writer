@@ -158,12 +158,17 @@ function resetModel() {
   resetModel();
 });
 
+const yieldChan = new MessageChannel(), yieldQ = [];
+yieldChan.port1.onmessage = () => { const r = yieldQ.shift(); if (r) r(); };
+function yieldNow() { return new Promise(r => { yieldQ.push(r); yieldChan.port2.postMessage(0); }); }
+
 async function trainLoop() {
   if (!model) return;
   opt = opt || tf.train.adam(3e-3, 0.9, 0.99);
   let t0 = performance.now(), s0 = stepN;
-  // Run steps in ~30 ms slices, then yield with a timer (not requestAnimationFrame,
-  // which browsers throttle heavily when the page isn't actively painting).
+  // Run steps in ~30 ms slices, then yield. Yielding via MessageChannel instead of
+  // requestAnimationFrame/setTimeout keeps training going in background tabs, where
+  // browsers throttle frames and timers to about once per second.
   while (training) {
     const slice = performance.now();
     while (training && performance.now() - slice < 30) {
@@ -178,7 +183,7 @@ async function trainLoop() {
       }
       loss.dispose();
     }
-    await new Promise(r => setTimeout(r, 0));
+    await yieldNow();
   }
 }
 $("train").onclick = () => {
@@ -208,7 +213,7 @@ $("gen").onclick = async () => {
     });
     let r = Math.random(), k = 0; while (k < probs.length - 1 && (r -= probs[k]) > 0) k++;
     ctx.push(k); gen.textContent += data.chars[k];
-    if (i % 6 === 0) await new Promise(r => setTimeout(r, 0));
+    if (i % 6 === 0) await yieldNow();
   }
   generating = false; $("gen").disabled = false;
 };
