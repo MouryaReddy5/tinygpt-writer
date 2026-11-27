@@ -162,18 +162,23 @@ async function trainLoop() {
   if (!model) return;
   opt = opt || tf.train.adam(3e-3, 0.9, 0.99);
   let t0 = performance.now(), s0 = stepN;
+  // Run steps in ~30 ms slices, then yield with a timer (not requestAnimationFrame,
+  // which browsers throttle heavily when the page isn't actively painting).
   while (training) {
-    const lr = stepN < 100 ? 3e-3 * (stepN + 1) / 100 : 3e-3; opt.learningRate = lr;
-    const [X, Y] = batch(32);
-    const loss = opt.minimize(() => tf.losses.softmaxCrossEntropy(tf.oneHot(Y, model.V), forward(model, X)), true, model.vars);
-    X.dispose(); Y.dispose(); stepN++;
-    if (stepN % 10 === 0) {
-      const v = (await loss.data())[0]; losses.push([stepN, v]);
-      $("ls").textContent = v.toFixed(3); $("st").textContent = stepN;
-      const now = performance.now(); $("sps").textContent = ((stepN - s0) / (now - t0) * 1000).toFixed(1); drawCurve();
+    const slice = performance.now();
+    while (training && performance.now() - slice < 30) {
+      const lr = stepN < 100 ? 3e-3 * (stepN + 1) / 100 : 3e-3; opt.learningRate = lr;
+      const [X, Y] = batch(32);
+      const loss = opt.minimize(() => tf.losses.softmaxCrossEntropy(tf.oneHot(Y, model.V), forward(model, X)), true, model.vars);
+      X.dispose(); Y.dispose(); stepN++;
+      if (stepN % 10 === 0) {
+        const v = loss.dataSync()[0]; losses.push([stepN, v]);
+        $("ls").textContent = v.toFixed(3); $("st").textContent = stepN;
+        const now = performance.now(); $("sps").textContent = ((stepN - s0) / (now - t0) * 1000).toFixed(1); drawCurve();
+      }
+      loss.dispose();
     }
-    loss.dispose();
-    await tf.nextFrame();
+    await new Promise(r => setTimeout(r, 0));
   }
 }
 $("train").onclick = () => {
